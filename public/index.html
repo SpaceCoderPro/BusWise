@@ -1,0 +1,1762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#080d1a" />
+    <meta name="color-scheme" content="dark" />
+
+    <title>BusWise Dubai</title>
+
+    <link
+            rel="stylesheet"
+            href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+
+    <style>
+        :root {
+            color-scheme: dark;
+            --green: #34d399;
+            --green-dark: #6ee7b7;
+            --green-light: rgba(52, 211, 153, 0.12);
+            --blue: #60a5fa;
+            --cyan: #22d3ee;
+            --purple: #a78bfa;
+            --red: #fb7185;
+            --amber: #fbbf24;
+            --text: #eef4ff;
+            --muted: #9aa9c2;
+            --border: rgba(148, 163, 184, 0.2);
+            --background: #080d1a;
+            --panel: rgba(17, 27, 48, 0.94);
+            --input: #101a30;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+        html {
+            background: var(--background);
+        }
+
+        body {
+            min-height: 100vh;
+            margin: 0;
+            color: var(--text);
+            background:
+                    radial-gradient(
+                            circle at 5% 0%,
+                            rgba(34, 211, 238, 0.09),
+                            transparent 28rem
+                    ),
+                    radial-gradient(
+                            circle at 95% 22%,
+                            rgba(167, 139, 250, 0.09),
+                            transparent 26rem
+                    ),
+                    var(--background);
+            font-family:
+                    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+                    "Segoe UI", sans-serif;
+            line-height: 1.5;
+        }
+
+        button,
+        input,
+        select {
+            font: inherit;
+        }
+
+        button {
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        ::selection {
+            color: #06101d;
+            background: var(--cyan);
+        }
+
+        .hero {
+            position: relative;
+            overflow: hidden;
+            padding: 28px 20px 38px;
+            color: white;
+            background:
+                    linear-gradient(
+                            125deg,
+                            rgba(14, 20, 48, 0.98) 0%,
+                            rgba(8, 104, 89, 0.97) 52%,
+                            rgba(24, 86, 142, 0.97) 100%
+                    );
+            border-bottom: 1px solid rgba(110, 231, 183, 0.25);
+        }
+
+        .hero::before,
+        .hero::after {
+            position: absolute;
+            content: "";
+            pointer-events: none;
+            border-radius: 50%;
+            filter: blur(4px);
+        }
+
+        .hero::before {
+            top: -110px;
+            right: -70px;
+            width: 260px;
+            height: 260px;
+            background: radial-gradient(
+                    circle,
+                    rgba(34, 211, 238, 0.25),
+                    transparent 68%
+            );
+        }
+
+        .hero::after {
+            bottom: -150px;
+            left: -80px;
+            width: 280px;
+            height: 280px;
+            background: radial-gradient(
+                    circle,
+                    rgba(167, 139, 250, 0.2),
+                    transparent 68%
+            );
+        }
+
+        .hero-content {
+            position: relative;
+            z-index: 1;
+            width: min(100%, 900px);
+            margin: auto;
+        }
+
+        .hero-kicker {
+            margin-bottom: 5px;
+            color: #a5f3fc;
+            font-size: 0.69rem;
+            font-weight: 800;
+            letter-spacing: 0.13em;
+            text-transform: uppercase;
+        }
+
+        .hero h1 {
+            margin: 0 0 5px;
+            font-size: clamp(1.8rem, 5vw, 2.6rem);
+            line-height: 1.15;
+            letter-spacing: -0.035em;
+            text-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
+        }
+
+        .hero p {
+            margin: 0;
+            color: rgba(238, 244, 255, 0.83);
+            font-size: 0.94rem;
+        }
+
+        .live-panel {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            margin-top: 16px;
+            padding: 8px 12px;
+            background: rgba(5, 15, 31, 0.36);
+            border: 1px solid rgba(165, 243, 252, 0.24);
+            border-radius: 13px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+
+        .live-dot {
+            width: 9px;
+            height: 9px;
+            flex: 0 0 auto;
+            background: #6ee7b7;
+            border-radius: 50%;
+            box-shadow: 0 0 0 5px rgba(110, 231, 183, 0.12);
+            animation: live-pulse 2s ease-in-out infinite;
+        }
+
+        .live-copy {
+            display: flex;
+            flex-direction: column;
+            line-height: 1.25;
+        }
+
+        .live-time {
+            color: white;
+            font-size: 1rem;
+            font-weight: 850;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.025em;
+        }
+
+        .live-date {
+            margin-top: 2px;
+            color: #c4d8ee;
+            font-size: 0.72rem;
+        }
+
+        @keyframes live-pulse {
+            0%,
+            100% {
+                opacity: 1;
+                box-shadow: 0 0 0 4px rgba(110, 231, 183, 0.12);
+            }
+            50% {
+                opacity: 0.65;
+                box-shadow: 0 0 0 8px rgba(110, 231, 183, 0.02);
+            }
+        }
+
+        main {
+            position: relative;
+            z-index: 2;
+            width: min(calc(100% - 28px), 900px);
+            margin: -20px auto 40px;
+        }
+
+        .card {
+            margin-bottom: 18px;
+            padding: 20px;
+            background:
+                    linear-gradient(
+                            145deg,
+                            rgba(20, 32, 56, 0.97),
+                            rgba(13, 23, 42, 0.97)
+                    );
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            box-shadow:
+                    0 12px 34px rgba(0, 0, 0, 0.28),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.035);
+        }
+
+        .card h2 {
+            margin: 0 0 5px;
+            font-size: 1.15rem;
+            letter-spacing: -0.015em;
+        }
+
+        .planner-grid {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            gap: 12px;
+            align-items: end;
+        }
+
+        .stop-field {
+            position: relative;
+            min-width: 0;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            color: #dce8fa;
+            font-size: 0.85rem;
+            font-weight: 750;
+        }
+
+        input,
+        select {
+            width: 100%;
+            min-height: 46px;
+            padding: 10px 12px;
+            color: var(--text);
+            background: var(--input);
+            border: 1px solid #34435e;
+            border-radius: 10px;
+            outline: none;
+            transition:
+                    border-color 160ms ease,
+                    box-shadow 160ms ease,
+                    background 160ms ease;
+        }
+
+        input::placeholder {
+            color: #71819e;
+        }
+
+        input:focus,
+        select:focus {
+            background: #121f38;
+            border-color: var(--green);
+            box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.15);
+        }
+
+        .swap-button {
+            width: 46px;
+            height: 46px;
+            padding: 0;
+            color: #071a20;
+            background: linear-gradient(135deg, var(--green), var(--cyan));
+            border: 0;
+            border-radius: 50%;
+            box-shadow: 0 6px 18px rgba(34, 211, 238, 0.16);
+            font-size: 1.3rem;
+            font-weight: 800;
+            transition: transform 160ms ease;
+        }
+
+        .swap-button:hover {
+            transform: translateY(-1px);
+        }
+
+        .suggestions {
+            position: absolute;
+            top: calc(100% + 5px);
+            right: 0;
+            left: 0;
+            z-index: 1000;
+            max-height: 290px;
+            overflow-y: auto;
+            color: var(--text);
+            background: #111c32;
+            border: 1px solid #3a4b68;
+            border-radius: 12px;
+            box-shadow: 0 16px 36px rgba(0, 0, 0, 0.48);
+            scrollbar-color: #425574 #111c32;
+        }
+
+        .suggestion {
+            display: block;
+            width: 100%;
+            padding: 11px 13px;
+            color: var(--text);
+            text-align: left;
+            background: #111c32;
+            border: 0;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+        }
+
+        .suggestion:last-child {
+            border-bottom: 0;
+        }
+
+        .suggestion:hover,
+        .suggestion:focus {
+            color: #ecfdf5;
+            background: rgba(52, 211, 153, 0.13);
+            outline: none;
+        }
+
+        .suggestion-name {
+            display: block;
+            font-size: 0.9rem;
+            font-weight: 650;
+        }
+
+        .suggestion-place,
+        .suggestion-message {
+            color: var(--muted);
+            font-size: 0.8rem;
+        }
+
+        .suggestion-message {
+            padding: 13px;
+        }
+
+        .journey-options {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 12px;
+            margin-top: 18px;
+        }
+
+        .search-button {
+            width: 100%;
+            min-height: 48px;
+            margin-top: 18px;
+            color: #04141a;
+            background: linear-gradient(
+                    100deg,
+                    #34d399 0%,
+                    #22d3ee 58%,
+                    #818cf8 120%
+            );
+            border: 0;
+            border-radius: 11px;
+            box-shadow: 0 8px 22px rgba(34, 211, 238, 0.15);
+            font-weight: 850;
+            letter-spacing: 0.01em;
+            transition:
+                    transform 160ms ease,
+                    filter 160ms ease;
+        }
+
+        .search-button:hover {
+            filter: brightness(1.08);
+            transform: translateY(-1px);
+        }
+
+        .search-button:active {
+            transform: translateY(0);
+        }
+
+        .search-button:disabled {
+            cursor: wait;
+            opacity: 0.65;
+            transform: none;
+        }
+
+        .status {
+            margin: 0 0 18px;
+            padding: 13px 16px;
+            color: #a7f3d0;
+            background: rgba(52, 211, 153, 0.09);
+            border: 1px solid rgba(52, 211, 153, 0.25);
+            border-radius: 10px;
+            font-size: 0.9rem;
+        }
+
+        .status:empty {
+            display: none;
+        }
+
+        .status.error {
+            color: #fecdd3;
+            background: rgba(244, 63, 94, 0.11);
+            border: 1px solid rgba(251, 113, 133, 0.32);
+        }
+
+        .status.loading {
+            color: #bae6fd;
+            background: rgba(56, 189, 248, 0.1);
+            border: 1px solid rgba(96, 165, 250, 0.3);
+        }
+
+        .muted {
+            margin: 0 0 14px;
+            color: var(--muted);
+            font-size: 0.88rem;
+        }
+
+        #map {
+            width: 100%;
+            height: 390px;
+            z-index: 0;
+            background: #e5e7eb;
+            border-radius: 14px;
+        }
+
+        .map-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 14px;
+            margin-top: 12px;
+            color: var(--muted);
+            font-size: 0.78rem;
+        }
+
+        .map-legend > span {
+            display: inline-flex;
+            align-items: center;
+        }
+
+        .legend-dot {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            margin-right: 5px;
+            border-radius: 50%;
+            box-shadow: 0 0 8px currentColor;
+        }
+
+        .route-card {
+            margin-bottom: 14px;
+            overflow: hidden;
+            color: var(--text);
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+            transition:
+                    border-color 160ms ease,
+                    box-shadow 160ms ease;
+        }
+
+        .route-card.selected {
+            border-color: rgba(52, 211, 153, 0.8);
+            box-shadow:
+                    0 0 0 1px rgba(52, 211, 153, 0.14),
+                    0 10px 28px rgba(0, 0, 0, 0.28);
+        }
+
+        .route-choice {
+            display: block;
+            width: 100%;
+            padding: 17px;
+            color: var(--text);
+            text-align: left;
+            background: transparent;
+            border: 0;
+        }
+
+        .route-choice:hover {
+            background: rgba(96, 165, 250, 0.055);
+        }
+
+        .route-card.selected .route-choice {
+            background:
+                    linear-gradient(
+                            110deg,
+                            rgba(52, 211, 153, 0.13),
+                            rgba(34, 211, 238, 0.045)
+                    );
+        }
+
+        .route-summary {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 7px 16px;
+        }
+
+        .route-time {
+            color: #f0fdfa;
+            font-size: 1.05rem;
+            font-weight: 850;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .route-meta {
+            color: var(--muted);
+            font-size: 0.86rem;
+        }
+
+        .route-lines {
+            margin-top: 6px;
+            color: var(--green-dark);
+            font-size: 0.86rem;
+            font-weight: 750;
+        }
+
+        .route-details {
+            padding: 4px 17px 17px;
+        }
+
+        .route-leg {
+            position: relative;
+            margin-top: 12px;
+            padding: 13px;
+            background: rgba(96, 165, 250, 0.065);
+            border-left: 4px solid var(--blue);
+            border-radius: 9px;
+        }
+
+        .route-leg.walking {
+            background: rgba(148, 163, 184, 0.055);
+            border-left-color: #94a3b8;
+        }
+
+        .leg-heading {
+            margin-bottom: 7px;
+            color: #e6f0ff;
+            font-weight: 800;
+        }
+
+        .leg-stop {
+            margin: 4px 0;
+            font-size: 0.9rem;
+        }
+
+        .leg-stop strong {
+            color: #a5f3fc;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .leg-platform,
+        .leg-destination {
+            color: var(--muted);
+            font-size: 0.8rem;
+        }
+
+        .leg-arrow {
+            margin-left: 8px;
+            color: #64748b;
+        }
+
+        .map-marker {
+            display: grid;
+            place-items: center;
+            width: 32px;
+            height: 32px;
+            color: white;
+            border: 3px solid white;
+            border-radius: 50%;
+            box-shadow:
+                    0 3px 12px rgba(0, 0, 0, 0.65),
+                    0 0 0 3px rgba(255, 255, 255, 0.1);
+            font-weight: 850;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+        }
+
+        footer {
+            padding: 0 20px 28px;
+            color: #8190a9;
+            text-align: center;
+            font-size: 0.76rem;
+        }
+
+        @media (max-width: 650px) {
+            .hero {
+                padding: 19px 14px 30px;
+            }
+
+            .hero-kicker {
+                margin-bottom: 3px;
+                font-size: 0.61rem;
+            }
+
+            .hero h1 {
+                margin-bottom: 4px;
+                font-size: 1.62rem;
+            }
+
+            .hero p {
+                max-width: 330px;
+                font-size: 0.8rem;
+                line-height: 1.4;
+            }
+
+            .live-panel {
+                gap: 9px;
+                margin-top: 11px;
+                padding: 7px 10px;
+                border-radius: 11px;
+            }
+
+            .live-time {
+                font-size: 0.92rem;
+            }
+
+            .live-date {
+                font-size: 0.67rem;
+            }
+
+            main {
+                width: calc(100% - 16px);
+                margin: -15px auto 25px;
+            }
+
+            .card {
+                margin-bottom: 12px;
+                padding: 13px;
+                border-radius: 14px;
+            }
+
+            .card h2 {
+                font-size: 1.02rem;
+            }
+
+            .planner-grid {
+                grid-template-columns: 1fr;
+                gap: 8px;
+            }
+
+            label {
+                margin-bottom: 4px;
+                font-size: 0.78rem;
+            }
+
+            input,
+            select {
+                min-height: 43px;
+                padding: 8px 10px;
+                border-radius: 9px;
+                font-size: 16px;
+            }
+
+            .swap-button {
+                justify-self: center;
+                width: 42px;
+                height: 30px;
+                font-size: 1.05rem;
+                transform: rotate(90deg);
+            }
+
+            .swap-button:hover {
+                transform: rotate(90deg);
+            }
+
+            .suggestions {
+                max-height: 240px;
+            }
+
+            .suggestion {
+                padding: 9px 11px;
+            }
+
+            .suggestion-name {
+                font-size: 0.84rem;
+            }
+
+            .journey-options {
+                grid-template-columns: 1.2fr 0.8fr;
+                gap: 8px;
+                margin-top: 11px;
+            }
+
+            .journey-options > div:last-child {
+                grid-column: 1 / -1;
+            }
+
+            .search-button {
+                min-height: 44px;
+                margin-top: 12px;
+                font-size: 0.92rem;
+            }
+
+            .status {
+                margin-bottom: 12px;
+                padding: 10px 12px;
+                font-size: 0.8rem;
+            }
+
+            .muted {
+                margin-bottom: 10px;
+                font-size: 0.78rem;
+                line-height: 1.4;
+            }
+
+            #map {
+                height: 340px;
+                border-radius: 11px;
+            }
+
+            .map-legend {
+                gap: 6px 11px;
+                margin-top: 9px;
+                font-size: 0.69rem;
+            }
+
+            .legend-dot {
+                width: 8px;
+                height: 8px;
+            }
+
+            .route-card {
+                margin-bottom: 10px;
+                border-radius: 13px;
+            }
+
+            .route-choice {
+                padding: 12px;
+            }
+
+            .route-summary {
+                gap: 4px 10px;
+            }
+
+            .route-time {
+                font-size: 0.97rem;
+            }
+
+            .route-meta,
+            .route-lines {
+                font-size: 0.76rem;
+            }
+
+            .route-details {
+                padding: 2px 12px 12px;
+            }
+
+            .route-leg {
+                margin-top: 9px;
+                padding: 10px;
+            }
+
+            .leg-heading,
+            .leg-stop {
+                font-size: 0.82rem;
+            }
+
+            .leg-platform,
+            .leg-destination {
+                font-size: 0.73rem;
+            }
+
+            footer {
+                padding: 0 14px 22px;
+                font-size: 0.68rem;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                scroll-behavior: auto !important;
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+    </style>
+</head>
+
+<body>
+<header class="hero">
+    <div class="hero-content">
+        <div class="hero-kicker">RTA journey planner · Dubai</div>
+        <h1>🚌 BusWise Dubai</h1>
+        <p>Plan your RTA bus and metro journey, then verify it on the map.</p>
+
+        <div
+                class="live-panel"
+                title="Live local date and time in Dubai, Gulf Standard Time"
+        >
+            <span class="live-dot" aria-hidden="true"></span>
+            <div class="live-copy">
+                <time id="live-time" class="live-time">--:--:--</time>
+                <time id="live-date" class="live-date">
+                    Loading Dubai date and time…
+                </time>
+            </div>
+        </div>
+    </div>
+</header>
+
+<main>
+    <form id="journey-form" class="card" autocomplete="off">
+        <div class="planner-grid">
+            <div class="stop-field">
+                <label for="origin">From</label>
+                <input
+                        id="origin"
+                        type="text"
+                        placeholder="Example: Al Ghubaiba Bus Station"
+                        aria-autocomplete="list"
+                        aria-controls="origin-suggestions"
+                        aria-expanded="false"
+                        required
+                />
+                <div
+                        id="origin-suggestions"
+                        class="suggestions"
+                        role="listbox"
+                        hidden
+                ></div>
+            </div>
+
+            <button
+                    id="swap-stops"
+                    class="swap-button"
+                    type="button"
+                    title="Swap origin and destination"
+                    aria-label="Swap origin and destination"
+            >
+                ⇅
+            </button>
+
+            <div class="stop-field">
+                <label for="destination">To</label>
+                <input
+                        id="destination"
+                        type="text"
+                        placeholder="Example: Emirates NBD"
+                        aria-autocomplete="list"
+                        aria-controls="destination-suggestions"
+                        aria-expanded="false"
+                        required
+                />
+                <div
+                        id="destination-suggestions"
+                        class="suggestions"
+                        role="listbox"
+                        hidden
+                ></div>
+            </div>
+        </div>
+
+        <div class="journey-options">
+            <div>
+                <label for="journey-date">Date</label>
+                <input id="journey-date" type="date" required />
+            </div>
+
+            <div>
+                <label for="journey-time">Time</label>
+                <input id="journey-time" type="time" value="09:00" required />
+            </div>
+
+            <div>
+                <label for="journey-when">Time means</label>
+                <select id="journey-when">
+                    <option value="dep">Depart at</option>
+                    <option value="arr">Arrive by</option>
+                </select>
+            </div>
+        </div>
+
+        <button id="search-routes" class="search-button" type="submit">
+            Find routes
+        </button>
+    </form>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section class="card">
+        <h2>Verify your journey</h2>
+        <p id="map-description" class="muted">
+            Select your two stops and find a route. The map will show the start,
+            destination, transfers, and transit path.
+        </p>
+
+        <div
+                id="map"
+                role="application"
+                aria-label="Journey route map"
+        ></div>
+
+        <div class="map-legend">
+            <span>
+                <span
+                        class="legend-dot"
+                        style="background:#22c55e;color:#22c55e"
+                ></span>
+                A: Start
+            </span>
+            <span>
+                <span
+                        class="legend-dot"
+                        style="background:#fb7185;color:#fb7185"
+                ></span>
+                B: Destination
+            </span>
+            <span>
+                <span
+                        class="legend-dot"
+                        style="background:#60a5fa;color:#60a5fa"
+                ></span>
+                Transit route
+            </span>
+            <span>
+                <span
+                        class="legend-dot"
+                        style="background:#94a3b8;color:#94a3b8"
+                ></span>
+                Walking
+            </span>
+        </div>
+    </section>
+
+    <section
+            id="route-results"
+            aria-live="polite"
+            aria-label="Available journeys"
+    ></section>
+</main>
+
+<footer>
+    Routes and schedules are provided by Wojhati. Map data © OpenStreetMap
+    contributors. Always confirm current service information before travelling.
+</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+    const journeyForm = document.querySelector("#journey-form");
+    const searchButton = document.querySelector("#search-routes");
+    const statusElement = document.querySelector("#status");
+    const routeResults = document.querySelector("#route-results");
+    const mapDescription = document.querySelector("#map-description");
+    const dateInput = document.querySelector("#journey-date");
+    const timeInput = document.querySelector("#journey-time");
+    const whenInput = document.querySelector("#journey-when");
+
+    let currentTrips = [];
+    let selectedTripIndex = 0;
+
+    const fields = {
+      origin: {
+        input: document.querySelector("#origin"),
+        box: document.querySelector("#origin-suggestions"),
+        selected: null,
+        timer: null,
+        controller: null,
+        requestNumber: 0
+      },
+      destination: {
+        input: document.querySelector("#destination"),
+        box: document.querySelector("#destination-suggestions"),
+        selected: null,
+        timer: null,
+        controller: null,
+        requestNumber: 0
+      }
+    };
+
+    // Default the journey fields to the current Dubai date and time.
+    const journeyDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dubai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    });
+
+    function setJourneyToNow() {
+      const parts = Object.fromEntries(
+        journeyDateTimeFormatter
+          .formatToParts(new Date())
+          .filter(part => part.type !== "literal")
+          .map(part => [part.type, part.value])
+      );
+
+      dateInput.value =
+        `${parts.year}-${parts.month}-${parts.day}`;
+
+      timeInput.value =
+        `${parts.hour}:${parts.minute}`;
+    }
+
+    setJourneyToNow();
+
+    // Display a live clock using Dubai local time.
+    const liveTimeElement = document.querySelector("#live-time");
+    const liveDateElement = document.querySelector("#live-date");
+
+    const dubaiTimeFormatter = new Intl.DateTimeFormat("en-AE", {
+      timeZone: "Asia/Dubai",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true
+    });
+
+    const dubaiDateFormatter = new Intl.DateTimeFormat("en-AE", {
+      timeZone: "Asia/Dubai",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric"
+    });
+
+    function updateLiveClock() {
+      const currentDate = new Date();
+      const isoDate = currentDate.toISOString();
+
+      liveTimeElement.textContent =
+        dubaiTimeFormatter.format(currentDate);
+      liveTimeElement.dateTime = isoDate;
+
+      liveDateElement.textContent =
+        `Dubai · ${dubaiDateFormatter.format(currentDate)} · GST`;
+      liveDateElement.dateTime = isoDate;
+    }
+
+    updateLiveClock();
+    setInterval(updateLiveClock, 1000);
+
+    // Create the original OpenStreetMap map.
+    const map = L.map("map", {
+      scrollWheelZoom: false
+    }).setView([25.2048, 55.2708], 11);
+
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    const mapLayer = L.layerGroup().addTo(map);
+
+    function escapeHTML(value = "") {
+      const element = document.createElement("span");
+      element.textContent = String(value);
+      return element.innerHTML;
+    }
+
+    function setStatus(message = "", type = "") {
+      statusElement.textContent = message;
+      statusElement.className = `status ${type}`;
+    }
+
+    function isValidUAECoordinates(coordinates) {
+      if (!coordinates) return false;
+
+      const [lat, lon] = coordinates;
+
+      return (
+        Number.isFinite(lat) &&
+        Number.isFinite(lon) &&
+        lat >= 22 &&
+        lat <= 27 &&
+        lon >= 50 &&
+        lon <= 58
+      );
+    }
+
+    /*
+     * Handles:
+     * - [lat, lon]
+     * - "lon,lat"
+     * - Wojhati WGS84 coordinates multiplied by 1,000,000
+     *
+     * Internal MDV coordinates are rejected instead of drawing them in
+     * the wrong location. Journey responses already use WGS84.
+     */
+    function readCoordinates(value) {
+      if (!value) return null;
+
+      if (typeof value === "object" && !Array.isArray(value)) {
+        if (value.lat != null && (value.lon != null || value.lng != null)) {
+          const coordinates = [
+            Number(value.lat),
+            Number(value.lon ?? value.lng)
+          ];
+
+          return isValidUAECoordinates(coordinates)
+            ? coordinates
+            : null;
+        }
+
+        return null;
+      }
+
+      const parts = Array.isArray(value)
+        ? value
+        : String(value).split(",");
+
+      if (parts.length < 2) return null;
+
+      const first = Number(parts[0]);
+      const second = Number(parts[1]);
+
+      if (!Number.isFinite(first) || !Number.isFinite(second)) {
+        return null;
+      }
+
+      const candidates = [
+        [second, first],
+        [first, second],
+        [second / 1000000, first / 1000000],
+        [first / 1000000, second / 1000000]
+      ];
+
+      return (
+        candidates.find(isValidUAECoordinates) || null
+      );
+    }
+
+    function normalizeStops(payload) {
+      let points = [];
+
+      if (Array.isArray(payload)) {
+        points = payload;
+      } else if (Array.isArray(payload?.stops)) {
+        points = payload.stops;
+      } else if (Array.isArray(payload?.points)) {
+        points = payload.points;
+      } else if (payload?.stopFinder?.points) {
+        points = Array.isArray(payload.stopFinder.points)
+          ? payload.stopFinder.points
+          : [payload.stopFinder.points];
+      }
+
+      const seen = new Set();
+
+      return points
+        .map(point => ({
+          id: String(
+            point.stateless ||
+            point.id ||
+            point.ref?.id ||
+            ""
+          ),
+          name: point.name || point.nameWithPlace || point.object || "",
+          place: point.place || point.ref?.place || "",
+          coordinates:
+            readCoordinates(point.coordinates) ||
+            readCoordinates(point.coords) ||
+            readCoordinates(point.coord) ||
+            readCoordinates(point.ref?.coords)
+        }))
+        .filter(point => {
+          if (!point.id || !point.name) return false;
+
+          const key = `${point.id}:${point.name}`;
+          if (seen.has(key)) return false;
+
+          seen.add(key);
+          return true;
+        });
+    }
+
+    function closeSuggestions(field) {
+      field.box.hidden = true;
+      field.input.setAttribute("aria-expanded", "false");
+    }
+
+    function showSuggestionMessage(field, message) {
+      field.box.replaceChildren();
+
+      const element = document.createElement("div");
+      element.className = "suggestion-message";
+      element.textContent = message;
+
+      field.box.appendChild(element);
+      field.box.hidden = false;
+      field.input.setAttribute("aria-expanded", "true");
+    }
+
+    function clearRoutes() {
+      currentTrips = [];
+      selectedTripIndex = 0;
+      routeResults.innerHTML = "";
+      setStatus();
+    }
+
+    function selectStop(fieldName, stop) {
+      const field = fields[fieldName];
+
+      field.selected = stop;
+      field.input.value = stop.name;
+
+      closeSuggestions(field);
+      clearRoutes();
+      showSelectedStops();
+    }
+
+    async function searchStops(fieldName) {
+      const field = fields[fieldName];
+      const query = field.input.value.trim();
+
+      if (query.length < 2) {
+        closeSuggestions(field);
+        return;
+      }
+
+      if (field.controller) {
+        field.controller.abort();
+      }
+
+      field.controller = new AbortController();
+      const requestNumber = ++field.requestNumber;
+
+      showSuggestionMessage(field, "Searching Wojhati…");
+
+      try {
+        const response = await fetch(
+          `/api/stops?q=${encodeURIComponent(query)}`,
+          { signal: field.controller.signal }
+        );
+
+        const payload = await response.json();
+
+        if (!response.ok) {
+          throw new Error(payload.error || "Stop search failed.");
+        }
+
+        if (requestNumber !== field.requestNumber) return;
+
+        const stops = normalizeStops(payload);
+
+        if (!stops.length) {
+          showSuggestionMessage(field, "No matching stops found.");
+          return;
+        }
+
+        field.box.replaceChildren();
+
+        stops.slice(0, 15).forEach(stop => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "suggestion";
+          button.setAttribute("role", "option");
+
+          const name = document.createElement("span");
+          name.className = "suggestion-name";
+          name.textContent = stop.name;
+          button.appendChild(name);
+
+          if (stop.place && !stop.name.includes(stop.place)) {
+            const place = document.createElement("span");
+            place.className = "suggestion-place";
+            place.textContent = stop.place;
+            button.appendChild(place);
+          }
+
+          button.addEventListener("click", () => {
+            selectStop(fieldName, stop);
+          });
+
+          field.box.appendChild(button);
+        });
+
+        field.box.hidden = false;
+        field.input.setAttribute("aria-expanded", "true");
+      } catch (error) {
+        if (error.name === "AbortError") return;
+
+        console.error("Stop search error:", error);
+        showSuggestionMessage(
+          field,
+          "Wojhati could not be reached. Please try again."
+        );
+      }
+    }
+
+    Object.entries(fields).forEach(([fieldName, field]) => {
+      field.input.addEventListener("input", () => {
+        if (
+          field.selected &&
+          field.selected.name !== field.input.value.trim()
+        ) {
+          field.selected = null;
+          clearRoutes();
+        }
+
+        clearTimeout(field.timer);
+
+        field.timer = setTimeout(() => {
+          searchStops(fieldName);
+        }, 300);
+      });
+
+      field.input.addEventListener("focus", () => {
+        if (
+          field.input.value.trim().length >= 2 &&
+          !field.selected
+        ) {
+          searchStops(fieldName);
+        }
+      });
+
+      field.input.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+          closeSuggestions(field);
+        }
+
+        if (event.key === "ArrowDown") {
+          const firstSuggestion = field.box.querySelector("button");
+
+          if (firstSuggestion && !field.box.hidden) {
+            event.preventDefault();
+            firstSuggestion.focus();
+          }
+        }
+      });
+    });
+
+    document.addEventListener("click", event => {
+      if (!event.target.closest(".stop-field")) {
+        closeSuggestions(fields.origin);
+        closeSuggestions(fields.destination);
+      }
+    });
+
+    document
+      .querySelector("#swap-stops")
+      .addEventListener("click", () => {
+        const origin = fields.origin;
+        const destination = fields.destination;
+
+        const oldInput = origin.input.value;
+        origin.input.value = destination.input.value;
+        destination.input.value = oldInput;
+
+        const oldSelection = origin.selected;
+        origin.selected = destination.selected;
+        destination.selected = oldSelection;
+
+        closeSuggestions(origin);
+        closeSuggestions(destination);
+        clearRoutes();
+        showSelectedStops();
+      });
+
+    function markerIcon(label, color) {
+      return L.divIcon({
+        className: "",
+        html: `
+          <div class="map-marker" style="background:${color}">
+            ${label}
+          </div>
+        `,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
+      });
+    }
+
+    function fitMap(coordinates) {
+      if (!coordinates.length) {
+        map.setView([25.2048, 55.2708], 11);
+        return;
+      }
+
+      if (coordinates.length === 1) {
+        map.setView(coordinates[0], 15);
+        return;
+      }
+
+      map.fitBounds(L.latLngBounds(coordinates), {
+        padding: [35, 35],
+        maxZoom: 16
+      });
+    }
+
+    function showSelectedStops() {
+      mapLayer.clearLayers();
+
+      const points = [
+        {
+          stop: fields.origin.selected,
+          label: "A",
+          color: "#22c55e"
+        },
+        {
+          stop: fields.destination.selected,
+          label: "B",
+          color: "#fb7185"
+        }
+      ].filter(item => item.stop?.coordinates);
+
+      points.forEach(item => {
+        L.marker(item.stop.coordinates, {
+          icon: markerIcon(item.label, item.color)
+        })
+          .addTo(mapLayer)
+          .bindPopup(
+            `<strong>${item.label}: ${escapeHTML(item.stop.name)}</strong>`
+          );
+      });
+
+      if (points.length === 2) {
+        L.polyline(
+          points.map(item => item.stop.coordinates),
+          {
+            color: "#94a3b8",
+            weight: 2,
+            opacity: 0.85,
+            dashArray: "7 8"
+          }
+        ).addTo(mapLayer);
+
+        mapDescription.textContent =
+          "Verify A and B. The dashed line is only a location preview, not the transit route.";
+      } else if (points.length === 1) {
+        mapDescription.textContent =
+          "One selected stop is shown. Select the other stop to continue.";
+      } else if (
+        fields.origin.selected &&
+        fields.destination.selected
+      ) {
+        mapDescription.textContent =
+          "Both stops are selected. Find routes to see their exact locations and transit path.";
+      }
+
+      fitMap(points.map(item => item.stop.coordinates));
+    }
+
+    function formatDuration(duration) {
+      const match = String(duration).match(/^(\d+):(\d+)$/);
+
+      if (!match) return duration || "";
+
+      const hours = Number(match[1]);
+      const minutes = Number(match[2]);
+
+      if (!hours) return `${minutes} min`;
+      if (!minutes) return `${hours} hr`;
+
+      return `${hours} hr ${minutes} min`;
+    }
+
+    function platformText(stop) {
+      return stop?.platform
+        ? `<div class="leg-platform">Platform ${escapeHTML(stop.platform)}</div>`
+        : "";
+    }
+
+    function renderRoutes() {
+      routeResults.innerHTML = currentTrips
+        .map((trip, index) => {
+          const selected = index === selectedTripIndex;
+
+          const lines = trip.legs
+            .filter(leg => !leg.walking && leg.line)
+            .map(leg => leg.line)
+            .join(" · ");
+
+          return `
+            <article class="route-card ${selected ? "selected" : ""}">
+              <button
+                class="route-choice"
+                type="button"
+                data-trip="${index}"
+                aria-pressed="${selected}"
+              >
+                <div class="route-summary">
+                  <span class="route-time">
+                    ${escapeHTML(trip.departure)}
+                    →
+                    ${escapeHTML(trip.arrival)}
+                  </span>
+
+                  <span class="route-meta">
+                    ${escapeHTML(formatDuration(trip.duration))}
+                  </span>
+
+                  <span class="route-meta">
+                    ${trip.interchanges}
+                    interchange${trip.interchanges === 1 ? "" : "s"}
+                  </span>
+                </div>
+
+                ${lines
+                  ? `<div class="route-lines">${escapeHTML(lines)}</div>`
+                  : ""}
+
+                <div class="route-meta">
+                  ${selected ? "Showing on map" : "Tap to show on map"}
+                </div>
+              </button>
+
+              ${selected
+                ? `
+                  <div class="route-details">
+                    ${trip.legs.map(leg => `
+                      <div class="route-leg ${leg.walking ? "walking" : ""}">
+                        <div class="leg-heading">
+                          ${leg.walking
+                            ? `🚶 Walk · ${leg.duration} min`
+                            : `${leg.mode === "Metro" ? "🚇" : "🚌"}
+                               ${escapeHTML(leg.mode)}
+                               ${escapeHTML(leg.line)}
+                               · ${leg.duration} min`}
+                        </div>
+
+                        <div class="leg-stop">
+                          <strong>${escapeHTML(leg.from?.time)}</strong>
+                          ${escapeHTML(leg.from?.name)}
+                          ${platformText(leg.from)}
+                        </div>
+
+                        <div class="leg-arrow">↓</div>
+
+                        <div class="leg-stop">
+                          <strong>${escapeHTML(leg.to?.time)}</strong>
+                          ${escapeHTML(leg.to?.name)}
+                          ${platformText(leg.to)}
+                        </div>
+
+                        ${leg.destination
+                          ? `
+                            <div class="leg-destination">
+                              Towards ${escapeHTML(leg.destination)}
+                            </div>
+                          `
+                          : ""}
+                      </div>
+                    `).join("")}
+                  </div>
+                `
+                : ""}
+            </article>
+          `;
+        })
+        .join("");
+
+      routeResults
+        .querySelectorAll("[data-trip]")
+        .forEach(button => {
+          button.addEventListener("click", () => {
+            selectedTripIndex = Number(button.dataset.trip);
+            renderRoutes();
+            drawTrip(currentTrips[selectedTripIndex]);
+          });
+        });
+    }
+
+    function drawTrip(trip) {
+      mapLayer.clearLayers();
+
+      const bounds = [];
+
+      trip.legs.forEach((leg, legIndex) => {
+        const transitColor =
+          leg.mode === "Metro" ? "#34d399" : "#60a5fa";
+
+        if (leg.path.length > 1) {
+          // A dark casing keeps every route visible over the basemap.
+          L.polyline(leg.path, {
+            color: "#020617",
+            weight: leg.walking ? 6 : 9,
+            opacity: 0.78,
+            lineCap: "round",
+            lineJoin: "round"
+          }).addTo(mapLayer);
+
+          L.polyline(leg.path, {
+            color: leg.walking ? "#94a3b8" : transitColor,
+            weight: leg.walking ? 3 : 5,
+            opacity: 0.96,
+            lineCap: "round",
+            lineJoin: "round",
+            dashArray: leg.walking ? "6 8" : null
+          }).addTo(mapLayer);
+
+          bounds.push(...leg.path);
+        }
+
+        leg.stops.forEach(stop => {
+          if (!stop.coordinates) return;
+
+          L.circleMarker(stop.coordinates, {
+            radius: 4,
+            color: "#f8fafc",
+            weight: 2,
+            fillColor: transitColor,
+            fillOpacity: 1
+          })
+            .addTo(mapLayer)
+            .bindPopup(
+              `<strong>${escapeHTML(stop.name)}</strong>
+               ${stop.platform
+                 ? `<br>Platform ${escapeHTML(stop.platform)}`
+                 : ""}`
+            );
+        });
+
+        // Highlight transfer points after the first leg.
+        if (legIndex > 0 && leg.from?.coordinates) {
+          L.circleMarker(leg.from.coordinates, {
+            radius: 7,
+            color: "#fff7ed",
+            weight: 2,
+            fillColor: "#f59e0b",
+            fillOpacity: 1
+          })
+            .addTo(mapLayer)
+            .bindPopup(
+              `<strong>Transfer</strong><br>
+               ${escapeHTML(leg.from.name)}`
+            );
+        }
+      });
+
+      const firstStop = trip.legs[0]?.from;
+      const lastStop = trip.legs[trip.legs.length - 1]?.to;
+
+      if (firstStop?.coordinates) {
+        L.marker(firstStop.coordinates, {
+          icon: markerIcon("A", "#22c55e"),
+          zIndexOffset: 1000
+        })
+          .addTo(mapLayer)
+          .bindPopup(
+            `<strong>Start</strong><br>${escapeHTML(firstStop.name)}`
+          );
+
+        bounds.push(firstStop.coordinates);
+      }
+
+      if (lastStop?.coordinates) {
+        L.marker(lastStop.coordinates, {
+          icon: markerIcon("B", "#fb7185"),
+          zIndexOffset: 1000
+        })
+          .addTo(mapLayer)
+          .bindPopup(
+            `<strong>Destination</strong><br>${escapeHTML(lastStop.name)}`
+          );
+
+        bounds.push(lastStop.coordinates);
+      }
+
+      fitMap(bounds);
+
+      mapDescription.textContent = bounds.length
+        ? `Journey ${selectedTripIndex + 1}: check the green A pin, red B pin, route, and orange transfer points.`
+        : "Wojhati returned the journey directions but no usable map coordinates.";
+
+      setTimeout(() => map.invalidateSize(), 100);
+    }
+
+    journeyForm.addEventListener("submit", async event => {
+      event.preventDefault();
+
+      const origin = fields.origin.selected;
+      const destination = fields.destination.selected;
+
+      if (!origin || !destination) {
+        setStatus(
+          "Please choose both stops from the dropdown suggestions, not just type their names.",
+          "error"
+        );
+        return;
+      }
+
+      if (origin.id === destination.id) {
+        setStatus(
+          "Your origin and destination are the same. Choose two different stops.",
+          "error"
+        );
+        return;
+      }
+
+      searchButton.disabled = true;
+      searchButton.textContent = "Finding routes…";
+      routeResults.innerHTML = "";
+      setStatus("Wojhati is calculating your journeys…", "loading");
+
+      try {
+        const query = new URLSearchParams({
+          origin: origin.id,
+          destination: destination.id,
+          date: dateInput.value.replaceAll("-", ""),
+          time: timeInput.value.replace(":", ""),
+          when: whenInput.value
+        });
+
+        const response = await fetch(`/api/journey?${query}`);
+        const payload = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            payload.error || "Wojhati could not calculate this journey."
+          );
+        }
+
+        currentTrips = payload.trips || [];
+        selectedTripIndex = 0;
+
+        if (!currentTrips.length) {
+          throw new Error("No journeys were found.");
+        }
+
+        setStatus(
+          `${currentTrips.length} journey option${
+            currentTrips.length === 1 ? "" : "s"
+          } found. Select a card to change the map.`
+        );
+
+        renderRoutes();
+        drawTrip(currentTrips[0]);
+      } catch (error) {
+        console.error("Journey search error:", error);
+        currentTrips = [];
+        routeResults.innerHTML = "";
+        setStatus(error.message, "error");
+      } finally {
+        searchButton.disabled = false;
+        searchButton.textContent = "Find routes";
+      }
+    });
+</script>
+</body>
+</html>
