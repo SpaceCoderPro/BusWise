@@ -1,375 +1,185 @@
-const express = require("express");
-const path = require("path");
+#!/usr/bin/env node
+/* BusWise server: serves ./public and proxies a small, validated set of read-only requests to RTA Wojhati.
+   No database, no accounts: everything a user saves stays in their own browser.
 
-const app = express();
+     node server.js          real Wojhati       (http://localhost:3000)
+     node server.js --mock   synthetic demo data (no network needed)
 
-const PORT = process.env.PORT || 3000;
-const WOJHATI_BASE = "http://api.wojhati.rta.ae/dub";
+   Environment: PORT (Render sets it), UPSTREAMS="url1,url2", RATE_LIMIT_PER_MIN (default 90 per IP) */
+'use strict';
+const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib');
 
-app.use(express.json());
-app.use(express.static(path.join(__dirname, "public")));
+const PORT = +process.env.PORT || 3000;
+const MOCK = process.argv.includes('--mock');
+const RATE = +process.env.RATE_LIMIT_PER_MIN || 90;
+// Tried in order; the first that answers with JSON wins and is remembered.
+const UPSTREAMS = (process.env.UPSTREAMS || 'http://api.wojhati.rta.ae/dub/,https://api.wojhati.rta.ae/dub/,https://wojhati.rta.ae/dub/')
+  .split(',').map(s => s.trim()).filter(Boolean).map(s => (s.endsWith('/') ? s : s + '/'));
+let preferred = 0;
+const PUB = path.join(__dirname, 'public');
+const mock = MOCK ? require('./test/mock.js') : null;
+const log = (...a) => console.log(new Date().toISOString(), ...a);
 
-function asArray(value) {
-  if (value == null) return [];
-  return Array.isArray(value) ? value : [value];
+/* ---------- what the proxy will forward ---------- */
+const COMMON = ['language', 'outputFormat', 'coordOutputFormat'];
+const ENDPOINTS = {
+  XML_STOPFINDER_REQUEST: { params: [...COMMON, 'type_sf', 'name_sf'], ttl: 300e3 },
+  XML_TRIP_REQUEST2: {
+    params: [...COMMON, 'type_origin', 'name_origin', 'type_destination', 'name_destination', 'itdDate', 'itdTime',
+      'itdTripDateTimeDepArr', 'useRealtime', 'calcNumberOfTrips', 'routeType'],
+    ttl: 20e3,
+  },
+};
+const RULES = { itdDate: /^\d{8}$/, itdTime: /^\d{4}$/, itdTripDateTimeDepArr: /^(dep|arr)$/, routeType: /^[A-Z]{1,20}$/, calcNumberOfTrips: /^\d{1,2}$/, useRealtime: /^[01]$/ };
+
+function cleanQuery(name, url) {
+  const spec = ENDPOINTS[name], out = new URLSearchParams();
+  for (const k of [...spec.params].sort()) {
+    let v = url.searchParams.get(k);
+    if (v == null || v === '') continue;
+    v = v.slice(0, 400);
+    if (RULES[k] && !RULES[k].test(v)) throw new HttpError(400, `Invalid ${k}.`);
+    out.set(k, v);
+  }
+  out.set('outputFormat', 'JSON');
+  return out;
+}
+class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+
+/* ---------- small TTL cache with request coalescing ---------- */
+const cache = new Map(), inflight = new Map();
+async function cached(key, ttl, fn) {
+  const hit = cache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.body;
+  if (inflight.has(key)) return inflight.get(key);
+  const p = fn().then(body => {
+    if (cache.size >= 500) cache.delete(cache.keys().next().value);
+    cache.set(key, { exp: Date.now() + ttl, body });
+    return body;
+  }).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
 }
 
-function parseCoordinates(value) {
-  if (!value) return null;
-
-  const parts = String(value).split(",");
-
-  if (parts.length < 2) return null;
-
-  const rawLon = Number(parts[0]);
-  const rawLat = Number(parts[1]);
-
-  if (!Number.isFinite(rawLon) || !Number.isFinite(rawLat)) {
-    return null;
+/* ---------- upstream with fail-over ---------- */
+async function upstream(name, query) {
+  const order = UPSTREAMS.map((_, i) => (i + preferred) % UPSTREAMS.length);
+  let last = 'no upstream answered';
+  for (const i of order) {
+    try {
+      const r = await fetch(`${UPSTREAMS[i]}${name}?${query}`, {
+        headers: { 'user-agent': 'BusWise/1.0 (personal journey planner)', accept: 'application/json' },
+        signal: AbortSignal.timeout(12000),
+      });
+      const text = await r.text();
+      JSON.parse(text);                                   // must be JSON, otherwise try the next host
+      if (r.ok) { preferred = i; return text; }
+      last = `HTTP ${r.status}`;
+    } catch (e) { last = e.name === 'TimeoutError' ? 'timed out' : String(e.message || e); }
+    log('[upstream failed]', UPSTREAMS[i], last);
   }
-
-  // Wojhati normally returns WGS84 coordinates multiplied by 1,000,000.
-  const candidates = [
-    [rawLat / 1_000_000, rawLon / 1_000_000],
-    [rawLat, rawLon]
-  ];
-
-  for (const [lat, lon] of candidates) {
-    // Restrict results to the UAE region so invalid coordinates are not mapped.
-    if (
-      Number.isFinite(lat) &&
-      Number.isFinite(lon) &&
-      lat >= 22 &&
-      lat <= 27 &&
-      lon >= 50 &&
-      lon <= 58
-    ) {
-      return [lat, lon];
-    }
-  }
-
-  return null;
+  throw new HttpError(502, `Wojhati could not be reached (${last}).`);
 }
 
-async function requestWojhati(endpoint, params) {
-  const url = `${WOJHATI_BASE}/${endpoint}?${params.toString()}`;
-
-  console.log(`[Wojhati] ${url}`);
-
-  let response;
-
-  try {
-    response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "BusWise-Dubai/1.0"
-      },
-      signal: AbortSignal.timeout(30000)
-    });
-  } catch (error) {
-    if (error.name === "TimeoutError") {
-      throw new Error("Wojhati did not respond within 30 seconds.");
-    }
-
-    throw new Error(`Could not connect to Wojhati: ${error.message}`);
-  }
-
-  const text = await response.text();
-
-  if (!response.ok) {
-    console.error("[Wojhati response]", text.slice(0, 500));
-    throw new Error(`Wojhati returned HTTP ${response.status}.`);
-  }
-
-  try {
-    return JSON.parse(text);
-  } catch {
-    console.error("[Wojhati non-JSON response]", text.slice(0, 500));
-    throw new Error("Wojhati returned a response that was not valid JSON.");
-  }
+/* ---------- per-IP rate limit (in memory) ---------- */
+const hits = new Map();
+setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (v.reset < now) hits.delete(k); }, 60e3).unref();
+function limited(req) {
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '?';
+  const now = Date.now();
+  let h = hits.get(ip);
+  if (!h || h.reset < now) { h = { n: 0, reset: now + 60e3 }; hits.set(ip, h); }
+  return ++h.n > RATE ? Math.ceil((h.reset - now) / 1000) : 0;
 }
 
-function simplifyPoint(point) {
-  if (!point) return null;
-
-  return {
-    id: String(point.ref?.id || point.stateless || ""),
-    name: point.name || point.nameWithPlace || point.object || "",
-    place: point.place || point.ref?.place || "",
-    platform:
-      point.platformName ||
-      point.ref?.platform ||
-      "",
-    time: point.dateTime?.time || "",
-    coordinates:
-      parseCoordinates(point.ref?.coords) ||
-      parseCoordinates(point.coords)
+/* ---------- responses ---------- */
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src https://fonts.gstatic.com", "img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org",
+  "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
+function baseHeaders(req) {
+  const h = {
+    'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin',
+    'permissions-policy': 'camera=(), microphone=(), geolocation=()', 'content-security-policy': CSP,
   };
+  if (req.headers['x-forwarded-proto'] === 'https') h['strict-transport-security'] = 'max-age=15552000';
+  return h;
+}
+const COMPRESSIBLE = /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg)/;
+function send(req, res, code, body, headers = {}) {
+  let buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const h = { ...baseHeaders(req), ...headers };
+  if (buf.length > 1024 && COMPRESSIBLE.test(h['content-type'] || '') && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    buf = zlib.gzipSync(buf); h['content-encoding'] = 'gzip'; h.vary = 'Accept-Encoding';
+  }
+  h['content-length'] = buf.length;
+  res.writeHead(code, h);
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+const sendJson = (req, res, code, obj, extra = {}) =>
+  send(req, res, code, JSON.stringify(obj), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
+
+/* ---------- static files ---------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
+async function serveStatic(req, res, pathname) {
+  let rel;
+  try { rel = decodeURIComponent(pathname); } catch (e) { return sendJson(req, res, 400, { error: 'Bad request.' }); }
+  if (rel.endsWith('/')) rel += 'index.html';
+  const file = path.normalize(path.join(PUB, rel));
+  if (file !== PUB && !file.startsWith(PUB + path.sep)) return sendJson(req, res, 403, { error: 'Forbidden.' });
+  let st;
+  try { st = await fs.promises.stat(file); } catch (e) { return sendJson(req, res, 404, { error: 'Not found.' }); }
+  if (!st.isFile()) return sendJson(req, res, 404, { error: 'Not found.' });
+  const etag = `W/"${st.size.toString(16)}-${Math.round(st.mtimeMs).toString(16)}"`;
+  const ext = path.extname(file);
+  // app files are revalidated every time (so a deploy reaches phones at once); bundled libraries and icons can sit in cache
+  const longLived = rel.startsWith('/vendor/') || /\.(png|svg)$/.test(ext);
+  const headers = { 'content-type': MIME[ext] || 'application/octet-stream', etag, 'cache-control': longLived ? 'public, max-age=86400' : 'no-cache' };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ...baseHeaders(req), etag, 'cache-control': headers['cache-control'] }); return res.end(); }
+  send(req, res, 200, await fs.promises.readFile(file), headers);
 }
 
-/*
- * Stop search used by the From/To dropdowns.
- * Example: /api/stops?q=Ghubaiba
- */
-app.get("/api/stops", async (req, res) => {
-  const query =
-    typeof req.query.q === "string"
-      ? req.query.q.trim()
-      : "";
-
-  if (query.length < 2) {
-    return res.json([]);
-  }
-
-  const params = new URLSearchParams({
-    language: "en",
-    outputFormat: "JSON",
-    locationServerActive: "1",
-    stateless: "1",
-    type_sf: "any",
-    anyObjFilter_sf: "2",
-    name_sf: query,
-    coordOutputFormat: "WGS84"
-  });
-
+/* ---------- routing ---------- */
+const server = http.createServer(async (req, res) => {
   try {
-    const data = await requestWojhati(
-      "XML_STOPFINDER_REQUEST",
-      params
-    );
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(req, res, 405, { error: 'Method not allowed.' }, { allow: 'GET, HEAD' });
+    if (req.url.length > 2500) return sendJson(req, res, 414, { error: 'Request too long.' });
+    const url = new URL(req.url, 'http://x');
 
-    const rawPoints =
-      data.stopFinder?.points?.point ||
-      data.stopFinder?.points ||
-      data.stopFinder ||
-      [];
+    if (url.pathname === '/healthz') return sendJson(req, res, 200, { ok: true, mock: MOCK, upstream: MOCK ? null : UPSTREAMS[preferred] });
 
-    const points = asArray(rawPoints);
-    const seen = new Set();
-
-    const stops = points
-      .filter(point => point && typeof point === "object")
-      .map(point => ({
-        id: String(
-          point.stateless ||
-          point.ref?.id ||
-          ""
-        ),
-        name:
-          point.name ||
-          point.nameWithPlace ||
-          point.object ||
-          "",
-        place:
-          point.ref?.place ||
-          point.place ||
-          "",
-        coords:
-          point.ref?.coords ||
-          point.coords ||
-          null
-      }))
-      .filter(stop => {
-        if (!stop.id || !stop.name) return false;
-
-        const key = `${stop.id}:${stop.name}`;
-
-        if (seen.has(key)) return false;
-
-        seen.add(key);
-        return true;
-      });
-
-    res.json(stops);
-  } catch (error) {
-    console.error("[Stop search failed]", error);
-
-    res.status(502).json({
-      error: "Wojhati stop search could not be reached.",
-      details: error.message
-    });
-  }
-});
-
-/*
- * Journey search used by the Find routes button.
- *
- * Example:
- * /api/journey?origin=3503850&destination=3501040
- * &date=20261201&time=0900&when=dep
- */
-app.get("/api/journey", async (req, res) => {
-  const origin =
-    typeof req.query.origin === "string"
-      ? req.query.origin.trim()
-      : "";
-
-  const destination =
-    typeof req.query.destination === "string"
-      ? req.query.destination.trim()
-      : "";
-
-  const date =
-    typeof req.query.date === "string"
-      ? req.query.date.replaceAll("-", "")
-      : "";
-
-  const time =
-    typeof req.query.time === "string"
-      ? req.query.time.replace(":", "")
-      : "";
-
-  const when = req.query.when === "arr" ? "arr" : "dep";
-
-  if (!origin || !destination) {
-    return res.status(400).json({
-      error: "Select both an origin and destination."
-    });
-  }
-
-  if (!/^\d{8}$/.test(date)) {
-    return res.status(400).json({
-      error: "The journey date must use YYYYMMDD format."
-    });
-  }
-
-  if (!/^\d{4}$/.test(time)) {
-    return res.status(400).json({
-      error: "The journey time must use HHmm format."
-    });
-  }
-
-  const params = new URLSearchParams({
-    language: "en",
-    outputFormat: "JSON",
-
-    name_origin: origin,
-    type_origin: "any",
-
-    name_destination: destination,
-    type_destination: "any",
-
-    itdDate: date,
-    itdTime: time,
-    itdTripDateTimeDepArr: when,
-
-    coordOutputFormat: "WGS84",
-    calcNumberOfTrips: "4"
-  });
-
-  try {
-    const data = await requestWojhati(
-      "XML_TRIP_REQUEST2",
-      params
-    );
-
-    const trips = asArray(data.trips)
-      .map((trip, tripIndex) => {
-        const legs = asArray(trip.legs)
-          .map(leg => {
-            const points = asArray(leg.points);
-
-            const walking =
-              String(leg.mode?.type) === "99" ||
-              String(leg.mode?.code) === "-1";
-
-            const pathCoordinates = String(leg.path || "")
-              .trim()
-              .split(/\s+/)
-              .map(parseCoordinates)
-              .filter(Boolean);
-
-            // Fall back to the endpoints if a detailed path is unavailable.
-            if (pathCoordinates.length === 0) {
-              for (const point of points) {
-                const coordinates =
-                  parseCoordinates(point.ref?.coords) ||
-                  parseCoordinates(point.coords);
-
-                if (coordinates) {
-                  pathCoordinates.push(coordinates);
-                }
-              }
-            }
-
-            return {
-              walking,
-              duration: Number(leg.timeMinute) || 0,
-              line:
-                leg.mode?.number ||
-                leg.mode?.symbol ||
-                "",
-              mode: walking
-                ? "Walk"
-                : leg.mode?.product || "Transit",
-              destination: leg.mode?.destination || "",
-
-              from: simplifyPoint(points[0]),
-              to: simplifyPoint(points[points.length - 1]),
-
-              stops: asArray(leg.stopSeq).map(stop => ({
-                name: stop.name || "",
-                platform: stop.platformName || "",
-                coordinates:
-                  parseCoordinates(stop.ref?.coords) ||
-                  parseCoordinates(stop.coords)
-              })),
-
-              path: pathCoordinates
-            };
-          })
-          .filter(leg => leg.from || leg.to);
-
-        return {
-          id: tripIndex,
-          duration: trip.duration || "",
-          interchanges: Number(trip.interchange) || 0,
-          departure: legs[0]?.from?.time || "",
-          arrival: legs[legs.length - 1]?.to?.time || "",
-          legs
-        };
-      })
-      .filter(trip => trip.legs.length > 0);
-
-    if (!trips.length) {
-      console.log(
-        "[Journey] No trips returned. Wojhati response keys:",
-        Object.keys(data)
-      );
-
-      return res.status(404).json({
-        error:
-          "No journeys found. Try another time or choose different stop suggestions."
-      });
+    if (url.pathname.startsWith('/api/')) {
+      const name = url.pathname.slice(5);
+      if (!ENDPOINTS[name]) return sendJson(req, res, 404, { error: 'Not found.' });
+      const wait = limited(req);
+      if (wait) return sendJson(req, res, 429, { error: `Too many requests. Try again in ${wait} seconds.` }, { 'retry-after': String(wait) });
+      const q = cleanQuery(name, url);
+      if (MOCK) {
+        const params = Object.fromEntries(q);
+        const data = name === 'XML_STOPFINDER_REQUEST' ? mock.stopfinder(params.name_sf || '') : mock.trip(params);
+        return sendJson(req, res, 200, data, { 'x-buswise-demo': '1' });
+      }
+      const body = await cached(`${name}?${q}`, ENDPOINTS[name].ttl, () => upstream(name, q));
+      return send(req, res, 200, body, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     }
-
-    console.log(`[Journey] Returning ${trips.length} trips.`);
-
-    res.json({ trips });
-  } catch (error) {
-    console.error("[Journey request failed]", error);
-
-    res.status(502).json({
-      error: "Wojhati could not calculate this journey right now.",
-      details: error.message
-    });
+    return await serveStatic(req, res, url.pathname);
+  } catch (e) {
+    if (e instanceof HttpError) return sendJson(req, res, e.code, { error: e.message });
+    log('[error]', e);
+    if (!res.headersSent) sendJson(req, res, 500, { error: 'Something went wrong on the server.' });
   }
 });
+// Longer than the 60 s idle timeout of common load balancers, so Render's proxy never reuses a connection we already closed.
+server.keepAliveTimeout = 65e3; server.headersTimeout = 66e3; server.requestTimeout = 30e3;
 
-app.get("/api/health", (req, res) => {
-  res.json({
-    ok: true,
-    wojhatiBase: WOJHATI_BASE
-  });
-});
+server.listen(PORT, '0.0.0.0', () => log(`BusWise on http://localhost:${PORT}  (${MOCK ? 'MOCK data' : 'live Wojhati via ' + UPSTREAMS.join(' | ')})`));
 
-app.use("/api", (req, res) => {
-  res.status(404).json({
-    error: `API route not found: ${req.method} ${req.originalUrl}`
-  });
-});
-
-app.listen(PORT, () => {
-  console.log(`BusWise Dubai running at http://localhost:${PORT}`);
-});
+function shutdown(sig) {
+  log(`${sig}: shutting down`);
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 8e3).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', e => log('[unhandledRejection]', e));
