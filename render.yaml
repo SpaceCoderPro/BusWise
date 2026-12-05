@@ -1,0 +1,13 @@
+# Render Blueprint: New > Blueprint > pick this repo. (Or create a Web Service by hand with the same values.)
+services:
+  - type: web
+    name: buswise-dubai
+    runtime: node
+    region: frankfurt            # closest Render region to the UAE after Singapore; change if RTA blocks it
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
